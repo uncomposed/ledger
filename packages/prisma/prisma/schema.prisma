@@ -1,0 +1,358 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum EnvironmentTier {
+  INDIVIDUAL
+  MULTI
+  BUSINESS
+  ENTERPRISE
+}
+
+enum EnvironmentRole {
+  ENVIRONMENT_ADMIN
+  LOCATION_ADMIN
+  ENTITY_ADMIN
+  CONTRIBUTOR
+}
+
+enum SensorFidelity {
+  FIRST_CLASS
+  SECOND_CLASS
+  THIRD_CLASS
+}
+
+enum AnalystType {
+  AI
+  MANUAL
+  PROFESSIONAL
+  ENTERPRISE
+}
+
+enum ApprovalState {
+  PENDING
+  APPROVED
+  REJECTED
+  ESCALATED
+}
+
+enum TaskStatus {
+  DRAFT
+  PENDING
+  ACTIVE
+  BLOCKED
+  COMPLETE
+  CANCELED
+}
+
+enum TaskStepStatus {
+  READY
+  WAITING
+  OUTSOURCED
+  COMPLETE
+}
+
+enum ProcurementMode {
+  INTERNAL
+  OUTSOURCE
+  AUTO_DELIVER
+}
+
+enum DiffType {
+  NEW_ENTRY
+  CHANGE_ENTRY
+  BID
+}
+
+model Environment {
+  id          String          @id @default(cuid())
+  slug        String          @unique
+  name        String
+  tier        EnvironmentTier @default(INDIVIDUAL)
+  description String?         @db.Text
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  locations      Location[]
+  entities       Entity[]
+  members        EnvironmentMember[]
+  lenses         Lens[]
+  lensBindings   LensBinding[]
+  lensRuns       LensRun[]
+  captures       Capture[]
+  tasks          Task[]
+  inventory      InventoryItem[]
+  inventoryDiffs InventoryDiff[]
+  approvals      Approval[]
+  Meal           Meal[]
+}
+
+model Location {
+  id            String   @id @default(cuid())
+  environmentId String
+  name          String
+  latitude      Float?
+  longitude     Float?
+  altitude      Float?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  environment    Environment         @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+  lensBindings   LensBinding[]
+  tasks          Task[]
+  inventoryItems InventoryItem[]
+  inventoryDiffs InventoryDiff[]
+  members        EnvironmentMember[]
+  captures       Capture[]
+  Meal           Meal[]
+
+  @@index([environmentId])
+}
+
+model Entity {
+  id            String   @id @default(cuid())
+  environmentId String
+  name          String
+  kind          String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  environment  Environment         @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+  lensBindings LensBinding[]
+  tasks        Task[]
+  captures     Capture[]
+  members      EnvironmentMember[]
+
+  @@index([environmentId])
+}
+
+model EnvironmentMember {
+  id            String          @id @default(cuid())
+  environmentId String
+  userId        String
+  role          EnvironmentRole
+  locationId    String?
+  entityId      String?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  environment   Environment @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+  location      Location?   @relation(fields: [locationId], references: [id])
+  entity        Entity?     @relation(fields: [entityId], references: [id])
+  captures      Capture[]
+  assignedTasks Task[]      @relation("TaskAssignments")
+
+  @@unique([environmentId, userId, locationId, entityId])
+}
+
+model Lens {
+  id            String      @id @default(cuid())
+  environmentId String
+  slug          String
+  version       String
+  source        String
+  processorType AnalystType @default(AI)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  environment Environment   @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+  bindings    LensBinding[]
+  runs        LensRun[]
+
+  @@unique([environmentId, slug, version])
+}
+
+model LensBinding {
+  id            String   @id @default(cuid())
+  lensId        String
+  environmentId String
+  locationId    String?
+  entityId      String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  lens        Lens        @relation(fields: [lensId], references: [id], onDelete: Cascade)
+  environment Environment @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+  location    Location?   @relation(fields: [locationId], references: [id])
+  entity      Entity?     @relation(fields: [entityId], references: [id])
+
+  @@index([lensId])
+  @@index([environmentId])
+}
+
+model Capture {
+  id             String         @id @default(cuid())
+  environmentId  String
+  locationId     String?
+  entityId       String?
+  memberId       String?
+  sensorFidelity SensorFidelity @default(THIRD_CLASS)
+  envelopeMeta   Json
+  payload        Json
+  status         String         @default("RECEIVED")
+  capturedAt     DateTime       @default(now())
+  createdAt      DateTime       @default(now())
+
+  environment Environment        @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+  location    Location?          @relation(fields: [locationId], references: [id])
+  entity      Entity?            @relation(fields: [entityId], references: [id])
+  member      EnvironmentMember? @relation(fields: [memberId], references: [id])
+  runs        LensRun[]
+  tasks       Task[]
+
+  @@index([environmentId, capturedAt])
+}
+
+model LensRun {
+  id            String      @id @default(cuid())
+  captureId     String
+  lensId        String
+  environmentId String
+  version       String
+  analystType   AnalystType
+  status        String
+  instruction   Json
+  output        Json?
+  createdAt     DateTime    @default(now())
+
+  capture     Capture     @relation(fields: [captureId], references: [id], onDelete: Cascade)
+  lens        Lens        @relation(fields: [lensId], references: [id], onDelete: Cascade)
+  environment Environment @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+  approvals   Approval[]
+
+  @@index([captureId])
+  @@index([environmentId])
+}
+
+model Task {
+  id            String     @id @default(cuid())
+  environmentId String
+  locationId    String?
+  entityId      String?
+  captureId     String?
+  title         String
+  description   String?    @db.Text
+  status        TaskStatus @default(DRAFT)
+  assignedToId  String?
+  dueAt         DateTime?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  environment Environment        @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+  location    Location?          @relation(fields: [locationId], references: [id])
+  entity      Entity?            @relation(fields: [entityId], references: [id])
+  capture     Capture?           @relation(fields: [captureId], references: [id])
+  assignedTo  EnvironmentMember? @relation("TaskAssignments", fields: [assignedToId], references: [id])
+  steps       TaskStep[]
+  Approval    Approval[]
+
+  @@index([environmentId])
+}
+
+model TaskStep {
+  id               String          @id @default(cuid())
+  taskId           String
+  title            String
+  status           TaskStepStatus  @default(READY)
+  skillTags        String[]
+  equipmentTags    String[]
+  requiresApproval Boolean         @default(false)
+  outsourcingMode  ProcurementMode @default(INTERNAL)
+  order            Int
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  task     Task       @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  Approval Approval[]
+}
+
+model InventoryItem {
+  id            String    @id @default(cuid())
+  environmentId String
+  locationId    String?
+  name          String
+  category      String?
+  quantity      Decimal   @default(0) @db.Decimal(12, 4)
+  unit          String?
+  expiresAt     DateTime?
+  metadata      Json?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  environment    Environment      @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+  location       Location?        @relation(fields: [locationId], references: [id])
+  diffs          InventoryDiff[]
+  MealIngredient MealIngredient[]
+
+  @@index([environmentId])
+}
+
+model InventoryDiff {
+  id               String   @id @default(cuid())
+  inventoryItemId  String?
+  environmentId    String
+  locationId       String?
+  payloadBefore    Json?
+  payloadAfter     Json
+  requiresApproval Boolean  @default(true)
+  createdAt        DateTime @default(now())
+
+  inventoryItem InventoryItem? @relation(fields: [inventoryItemId], references: [id])
+  environment   Environment    @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+  location      Location?      @relation(fields: [locationId], references: [id])
+  approvals     Approval[]
+}
+
+model Meal {
+  id            String    @id @default(cuid())
+  environmentId String
+  title         String
+  description   String?
+  scheduledAt   DateTime?
+  locationId    String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  environment Environment      @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+  location    Location?        @relation(fields: [locationId], references: [id])
+  ingredients MealIngredient[]
+}
+
+model MealIngredient {
+  id              String  @id @default(cuid())
+  mealId          String
+  itemName        String
+  inventoryItemId String?
+  portion         String?
+  macros          Json?
+
+  meal          Meal           @relation(fields: [mealId], references: [id], onDelete: Cascade)
+  inventoryItem InventoryItem? @relation(fields: [inventoryItemId], references: [id])
+}
+
+model Approval {
+  id              String        @id @default(cuid())
+  environmentId   String
+  lensRunId       String?
+  inventoryDiffId String?
+  taskId          String?
+  stepId          String?
+  diffType        DiffType
+  diffPayload     Json
+  state           ApprovalState @default(PENDING)
+  reviewerId      String?
+  reviewedAt      DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  environment   Environment    @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+  lensRun       LensRun?       @relation(fields: [lensRunId], references: [id])
+  inventoryDiff InventoryDiff? @relation(fields: [inventoryDiffId], references: [id])
+  task          Task?          @relation(fields: [taskId], references: [id])
+  step          TaskStep?      @relation(fields: [stepId], references: [id])
+}
